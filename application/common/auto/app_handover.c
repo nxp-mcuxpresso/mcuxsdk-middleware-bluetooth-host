@@ -1763,8 +1763,14 @@ static bleResult_t HandleSuspendTransmitComplete
 
     if (result == gBleSuccess_c)
     {
-        /* Reserve room for the connection handle tail appended in HandleGetComplete. */
-        mHandoverCtx.pData = MEM_BufferAlloc(mHandoverCtx.dataSize + gHandoverDataCmdTailLen_c);
+        /* Allocate the LL handover data plus room for the 2-byte target connection
+           handle appended in HandleGetComplete. The A2A Data command payload is
+           [handover data][targetConnHandle(2)]; appending it in place avoids a
+           second full-size copy of the handover data. The connection handle is
+           always present (regular handover: gInvalidConnectionHandle_c; fast
+           handover: the monitored connection handle) and is used by both CS and
+           non-CS builds. */
+        mHandoverCtx.pData = MEM_BufferAlloc(mHandoverCtx.dataSize + gHandoverDataCmdConnHandleLen_c);
 
         if (mHandoverCtx.pData != NULL)
         {
@@ -2137,7 +2143,6 @@ static bleResult_t HandleInternalError
         default:
         {
             ;/* Ignore error sources not related to connection handover*/
-            
         }
         break;
     }
@@ -2193,8 +2198,8 @@ static bleResult_t HandleGetComplete(gapGenericEvent_t* pGenericEvent)
 {
     bleResult_t result = gBleSuccess_c;
     appMonitorContext_t *pMonCtx = NULL;
-    uint8_t *pTail = NULL;
-    uint16_t tailConnHandle = gInvalidConnectionHandle_c;
+    uint8_t *pConnHandle = NULL;
+    uint16_t targetConnHandle = gInvalidConnectionHandle_c;
 
     if(pGenericEvent->eventData.handoverGetData.status == gBleSuccess_c)
     {
@@ -2203,19 +2208,20 @@ static bleResult_t HandleGetComplete(gapGenericEvent_t* pGenericEvent)
            next monitor event without a new anchor search or connection parameters. */
         pMonCtx = findMonitorCtx(mHandoverCtx.centralDeviceId);
 
-        /* Append the data command tail: fast handover carries the target connection
-           handle so S2 can bind the handover. Regular handover sends an invalid
-           handle (S2 fills it after anchor search). */
+        /* Append the target connection handle after the LL handover data. Fast
+           handover carries the monitored connection handle so S2 binds the handover
+           to the correct connection; regular handover sends gInvalidConnectionHandle_c
+           (S2 fills it after anchor search). Only bytes [0..dataSize) are LL data. */
         if ((pMonCtx != NULL) && (pMonCtx->state == gMonitorActive_c))
         {
-            tailConnHandle = pMonCtx->monitorConnHandle;
+            targetConnHandle = pMonCtx->monitorConnHandle;
         }
 
-        pTail = &((uint8_t *)mHandoverCtx.pData)[mHandoverCtx.dataSize];
-        Utils_PackTwoByteValue(tailConnHandle, &pTail[0]);
+        pConnHandle = &((uint8_t *)mHandoverCtx.pData)[mHandoverCtx.dataSize];
+        Utils_PackTwoByteValue(targetConnHandle, &pConnHandle[0]);
 
         notifyRemoteDevice(gHandoverDataCommandOpCode_c,
-                           (uint16_t)(mHandoverCtx.dataSize + gHandoverDataCmdTailLen_c),
+                           (uint16_t)(mHandoverCtx.dataSize + gHandoverDataCmdConnHandleLen_c),
                            (uint8_t *)mHandoverCtx.pData);
         (void)MEM_BufferFree(mHandoverCtx.pData);
         mHandoverCtx.pData = NULL;
@@ -2605,11 +2611,11 @@ static bleResult_t HandleDataCommand(uint32_t cmdLen, uint8_t *pCmdData, appHand
 {
     bleResult_t result = gBleSuccess_c;
     uint32_t dataSize = 0U;
-    uint16_t tailConnHandle = gInvalidConnectionHandle_c;
+    uint16_t targetConnHandle = gInvalidConnectionHandle_c;
 
-    if (cmdLen < gHandoverDataCmdTailLen_c)
+    if (cmdLen < gHandoverDataCmdConnHandleLen_c)
     {
-        /* Malformed command: too short to hold the mandatory tail. */
+        /* Malformed command: too short to hold the mandatory connection handle. */
         result = gBleUnexpectedError_c;
         *pError = mAppHandover_UnexpectedError_c;
     }
@@ -2619,9 +2625,9 @@ static bleResult_t HandleDataCommand(uint32_t cmdLen, uint8_t *pCmdData, appHand
     }
     else
     {
-        dataSize = cmdLen - gHandoverDataCmdTailLen_c;
-        /* The command carries the handover data plus a 2-byte tail
-           [targetConnHandle(2)]. Only the data goes to the LL. */
+        dataSize = cmdLen - gHandoverDataCmdConnHandleLen_c;
+        /* The command carries the handover data followed by the 2-byte target
+           connection handle. Only the handover data is passed to the LL. */
         mHandoverCtx.pData = MEM_BufferAlloc(dataSize);
 
         if (mHandoverCtx.pData != NULL)
@@ -2636,21 +2642,21 @@ static bleResult_t HandleDataCommand(uint32_t cmdLen, uint8_t *pCmdData, appHand
                    Gap_HandoverConnect because it thinks we already connected. */
                 mHandoverCtx.deviceFound = FALSE;
 
-                /* Parse the tail. Fast handover carries the valid target connection
-                   handle; regular handover sends an invalid handle (S2 fills it
-                   after anchor search). */
-                tailConnHandle = Utils_ExtractTwoByteValue(&pCmdData[dataSize]);
-                if (tailConnHandle != gInvalidConnectionHandle_c)
+                /* Read the appended target connection handle. Fast handover carries
+                   the valid handle; regular handover sends an invalid handle (S2
+                   fills it after anchor search). */
+                targetConnHandle = Utils_ExtractTwoByteValue(&pCmdData[dataSize]);
+                if (targetConnHandle != gInvalidConnectionHandle_c)
                 {
-                    mHandoverCtx.connHandle = tailConnHandle;
+                    mHandoverCtx.connHandle = targetConnHandle;
                 }
 
                 /* If anchor monitoring is already active locally for this connection,
                    transition to gHandoverAnchorSearch_c so the next monitor event
                    triggers Gap_HandoverConnect(). No new anchor search is needed.
                    Note: On the monitoring anchor (S2), local monitoring is tracked by
-                   mHandoverCtx.connHandle (set here from the tail on fast handover, or
-                   in HandleAnchorSearchStarted otherwise). */
+                   mHandoverCtx.connHandle (set here from the appended connection handle
+                   on fast handover, or in HandleAnchorSearchStarted otherwise). */
                 if (mHandoverCtx.connHandle != gInvalidConnectionHandle_c)
                 {
                     mHandoverCtx.state = gHandoverAnchorSearch_c;

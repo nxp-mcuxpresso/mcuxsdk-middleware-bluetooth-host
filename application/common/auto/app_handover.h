@@ -91,10 +91,10 @@ constantly. */
 #define gHandoverAnchMonStopCommandLen_c                2U
 #define gHandoverAnchMonStoppedCommandLen_c             2U
 #define gHandoverConnectionUpdateProcedureCommandLen_c  15U
-/*! Handover Data command tail: target connection handle (2).
-   connHandle is gInvalidConnectionHandle_c on the regular (non-fast) handover
-   path and valid on the fast handover path. */
-#define gHandoverDataCmdTailLen_c                        2U
+/*! Length of the target connection handle (2) appended to the Handover Data
+   command. It is gInvalidConnectionHandle_c on the regular (non-fast) handover
+   path and the monitored connection handle on the fast handover path. */
+#define gHandoverDataCmdConnHandleLen_c                        2U
 
 #define gInvalidConnectionHandle_c (0xFFFFU)
 /***********************************************************************************************************************
