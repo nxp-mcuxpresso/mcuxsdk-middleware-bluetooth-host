@@ -5,6 +5,19 @@ All notable changes to NXP Bluetooth LE Host will be documented in this file.
 **NXP Bluetooth LE Host Stack** is certified **Bluetooth 6.0**
 
 
+## [1.10.20_4] - mcux v2026-06-01
+
+### Fixed
+- Fixed connection handover for a GAP central with channel sounding
+- Fixed Channel Sounding handover issues and improved reliability through 
+  enhanced CS context management, synchronization, event filtering, memory handling,
+  validation support, and post-connection data exchange
+- Fixed BTCS Server issues related to subevent parsing and segmentation
+
+### Supported Platforms
+
+- KW45, KW47, MCXW71, MCXW72, MCXW23, KW43, MCXW70
+
 ## [1.10.20] - mcux v2026-06-00
 
 ### Added
